@@ -1,4 +1,4 @@
-# Specification 1.1/1.2: cumulative-logit model and site-based inference.
+# Specification 1.1/1.2: cumulative-logit model and cluster-based inference.
 # Dependencies: R base/stats and the recommended MASS package.
 # No analysis executes when this file is sourced.
 
@@ -121,16 +121,26 @@ site_sandwich <- function(scores, H, site) {
        score_sum = colSums(S))
 }
 
-.prepare_model <- function(data, outcome, predictors, site, binary = FALSE) {
-  required <- unique(c(outcome, predictors, site))
+cluster_sandwich <- site_sandwich
+
+.prepare_model <- function(data, outcome, predictors, site, binary = FALSE, cluster = site) {
+  if (!is.character(cluster) || length(cluster) != 1L || is.na(cluster) || !nzchar(cluster))
+    stop("Cluster column name must be a single non-empty string.")
+  required <- unique(c(outcome, predictors, site, cluster))
   if (!all(required %in% names(data))) stop("Missing model columns: ",
       paste(setdiff(required, names(data)), collapse = ", "))
   if (anyNA(data[, required, drop = FALSE])) stop("Model input contains missing values; define rows explicitly.")
+  if (any(!nzchar(as.character(data[[cluster]])))) stop("Cluster column contains empty values.")
   d <- data; sites <- unique(as.character(d[[site]]))
   numeric_sites <- suppressWarnings(as.numeric(sites))
   sites <- if (all(is.finite(numeric_sites))) sites[order(numeric_sites)] else sort(sites)
   d[[site]] <- factor(as.character(d[[site]]), levels = sites)
   if (length(sites) < 2L) stop("At least two observed sites are required.")
+  clusters <- unique(as.character(d[[cluster]]))
+  numeric_clusters <- suppressWarnings(as.numeric(clusters))
+  clusters <- if (all(is.finite(numeric_clusters))) clusters[order(numeric_clusters)] else sort(clusters)
+  if (length(clusters) < 2L) stop("At least two observed clusters are required.")
+  cluster_vec <- factor(as.character(d[[cluster]]), levels = clusters)
   predictors <- setdiff(unique(predictors), site)
   # Treatment contrasts are explicit and unaffected by session options.
   for (nm in c(site, predictors)) if (is.factor(d[[nm]])) {
@@ -159,40 +169,56 @@ site_sandwich <- function(scores, H, site) {
   if (qr(Xfull)$rank != ncol(Xfull)) stop("Design matrix is not full column rank.")
   X <- if (binary) Xfull else Xfull[, colnames(Xfull) != "(Intercept)", drop = FALSE]
   list(data = d, formula = formula, X = X, y = yy, K = K,
-       site = d[[site]], sites = sites,
+       site = d[[site]], sites = sites, site_var = site,
+       cluster = cluster_vec, clusters = clusters, cluster_var = cluster,
+       clustered_by_site = identical(cluster, site),
        rows = if ("Observation" %in% names(d)) as.character(d$Observation) else rownames(d))
 }
 
-.failed_fit <- function(model_id, status, n = NA_integer_, diagnostics = list()) {
+.failed_fit <- function(model_id, status, n = NA_integer_, diagnostics = list(),
+                        cluster_var = NA_character_, clustered_by_site = NA) {
   structure(list(model_id = model_id, coef = numeric(), coefficients = numeric(),
     theta = numeric(), V = NULL, vcov_site = NULL, valid = FALSE,
     inference_valid = FALSE, status = status, logLik = NA_real_, n = n,
-    G = NA_integer_, probabilities = NULL, parameter_names = character(),
+    G = NA_integer_, cluster_var = cluster_var, clustered_by_site = clustered_by_site,
+    probabilities = NULL, parameter_names = character(),
     diagnostics = diagnostics, rows = character()), class = "site_model")
 }
 
 .finish_fit <- function(prep, theta, comp, model_id, attempts, reasons,
                         investigation, type, alternate) {
-  sandwich <- site_sandwich(comp$scores, comp$H, prep$site)
-  if (!sandwich$valid) reasons <- c(reasons, "site_covariance_unavailable")
+  sandwich <- site_sandwich(comp$scores, comp$H, prep$cluster)
+  if (!sandwich$valid) reasons <- c(reasons, if (prep$clustered_by_site) "site_covariance_unavailable" else "cluster_covariance_unavailable")
   if (length(investigation)) reasons <- c(reasons, "investigation_required")
   valid <- !length(reasons)
   all_sites <- identical(sort(as.character(prep$sites)), as.character(1:8))
   status <- if (valid) "accepted" else paste(unique(reasons), collapse = ";")
+  site_scores <- if (prep$clustered_by_site) sandwich$site_scores else
+    rowsum(comp$scores, as.character(prep$site), reorder = TRUE)
+  inference_valid <- valid && sandwich$valid && (!prep$clustered_by_site || all_sites)
+  inference_status <- if (prep$clustered_by_site && !all_sites) {
+    "All eight sites are required for reference calculations."
+  } else {
+    status
+  }
   structure(list(model_id = model_id, coef = theta, theta = theta,
     coefficients = theta, V = sandwich$V, vcov_site = sandwich$V,
-    valid = valid, inference_valid = valid && all_sites && sandwich$valid,
-    status = status, logLik = comp$logLik, n = nrow(prep$X), G = length(prep$sites),
+    valid = valid, inference_valid = inference_valid,
+    status = status, logLik = comp$logLik, n = nrow(prep$X), G = length(prep$clusters),
     probabilities = comp$probabilities, parameter_names = names(theta),
-    scores = comp$scores, H = comp$H, site_scores = sandwich$site_scores,
+    scores = comp$scores, H = comp$H, site_scores = site_scores,
+    cluster_scores = sandwich$site_scores,
     design = prep$X, outcome = prep$y, rows = prep$rows, site = prep$site,
+    cluster = prep$cluster, cluster_var = prep$cluster_var,
+    clustered_by_site = prep$clustered_by_site,
     type = type, alternate = alternate,
     diagnostics = list(attempts = attempts, reasons = unique(reasons),
       investigation = investigation, max_score_per_n = max(abs(comp$score)) / nrow(prep$X),
       information = sandwich$information, sandwich_rank = sandwich$rank,
-      expected_rank_upper_bound = length(prep$sites) - 1L,
-      all_eight_sites = all_sites,
-      inference_status = if (!all_sites) "All eight sites are required for reference calculations." else status)),
+      expected_rank_upper_bound = length(prep$clusters) - 1L,
+      all_eight_sites = all_sites, n_sites = length(prep$sites),
+      cluster_var = prep$cluster_var, clustered_by_site = prep$clustered_by_site,
+      inference_status = inference_status)),
     class = "site_model")
 }
 
@@ -243,23 +269,25 @@ site_sandwich <- function(scores, H, site) {
   list(theta = theta, comp = comp, convergence = convergence, attempts = attempts)
 }
 
-fit_ordinal <- function(data, outcome, predictors, site = "Site", model_id = "ordinal") {
-  prepared <- .capture(.prepare_model(data, outcome, predictors, site))
-  if (is.null(prepared$value)) return(.failed_fit(model_id, prepared$error, nrow(data)))
+fit_ordinal <- function(data, outcome, predictors, site = "Site", model_id = "ordinal", cluster = site) {
+  prepared <- .capture(.prepare_model(data, outcome, predictors, site, cluster = cluster))
+  if (is.null(prepared$value)) return(.failed_fit(model_id, prepared$error, nrow(data),
+      cluster_var = cluster, clustered_by_site = identical(cluster, site)))
   z <- prepared$value; p <- ncol(z$X); n <- nrow(z$X); K <- z$K
   primary <- .capture(MASS::polr(z$formula, data = z$data, method = "logistic",
     Hess = FALSE, model = TRUE, control = list(maxit = 5000L, reltol = 1e-10)))
   attempts <- list(primary = list(solver = "MASS::polr BFGS", warnings = primary$warnings,
     error = primary$error))
   if (is.null(primary$value)) return(.failed_fit(model_id, "primary_fit_failed", n,
-      list(attempts = attempts)))
+      list(attempts = attempts), cluster_var = cluster, clustered_by_site = identical(cluster, site)))
   m <- primary$value
   theta <- c(coef(m)[colnames(z$X)], setNames(m$zeta, paste0("threshold:", names(m$zeta))))
   attempts$primary$convergence <- m$convergence
   attempts$primary$theta <- theta
   comp <- ordinal_components(theta, z$X, z$y, K)
   if (!is.finite(comp$logLik) || is.null(comp$score))
-    return(.failed_fit(model_id, "nonfinite_primary_parameters_or_likelihood", n, list(attempts = attempts)))
+    return(.failed_fit(model_id, "nonfinite_primary_parameters_or_likelihood", n, list(attempts = attempts),
+        cluster_var = cluster, clustered_by_site = identical(cluster, site)))
   refinement <- .refine_ordinal_primary(z, theta, m$convergence, attempts)
   theta <- refinement$theta; comp <- refinement$comp; attempts <- refinement$attempts
   primary_convergence <- refinement$convergence
@@ -321,16 +349,19 @@ binary_components <- function(theta, X, y) {
        scores = scores, score = colSums(scores), H = H)
 }
 
-fit_binary <- function(data, outcome, predictors, site = "Site", model_id = "binary") {
-  prepared <- .capture(.prepare_model(data, outcome, predictors, site, binary = TRUE))
-  if (is.null(prepared$value)) return(.failed_fit(model_id, prepared$error, nrow(data)))
+fit_binary <- function(data, outcome, predictors, site = "Site", model_id = "binary", cluster = site) {
+  prepared <- .capture(.prepare_model(data, outcome, predictors, site, binary = TRUE, cluster = cluster))
+  if (is.null(prepared$value)) return(.failed_fit(model_id, prepared$error, nrow(data),
+      cluster_var = cluster, clustered_by_site = identical(cluster, site)))
   z <- prepared$value; n <- nrow(z$X)
   primary <- .capture(glm.fit(z$X, z$y, family = binomial(),
     control = glm.control(epsilon = 1e-10, maxit = 500L)))
   attempts <- list(primary = list(solver = "glm.fit IRLS", warnings = primary$warnings, error = primary$error))
-  if (is.null(primary$value)) return(.failed_fit(model_id, "primary_fit_failed", n, list(attempts = attempts)))
+  if (is.null(primary$value)) return(.failed_fit(model_id, "primary_fit_failed", n, list(attempts = attempts),
+      cluster_var = cluster, clustered_by_site = identical(cluster, site)))
   m <- primary$value; theta <- setNames(m$coefficients, colnames(z$X))
-  if (any(!is.finite(theta))) return(.failed_fit(model_id, "nonfinite_parameters", n, list(attempts = attempts)))
+  if (any(!is.finite(theta))) return(.failed_fit(model_id, "nonfinite_parameters", n, list(attempts = attempts),
+      cluster_var = cluster, clustered_by_site = identical(cluster, site)))
   comp <- binary_components(theta, z$X, z$y)
   alternate <- .capture(optim(theta + 0.03 * sin(seq_along(theta)),
     function(b) -binary_components(b, z$X, z$y)$logLik,
@@ -407,7 +438,9 @@ contrast_summary <- function(fit, weights, label = NULL) {
   out$lower <- out$estimate - margin; out$upper <- out$estimate + margin
   if (!is_threshold) { out$exp_lower <- exp(out$lower); out$exp_upper <- exp(out$upper) }
   out$p_reference <- 2 * pt(-abs(out$statistic), fit$G - 1L)
-  out$valid <- TRUE; out$status <- "approximate_site_t_reference"; out
+  out$valid <- TRUE
+  out$status <- if (isTRUE(fit$clustered_by_site %||% TRUE)) "approximate_site_t_reference" else "cluster_t_reference"
+  out
 }
 
 joint_summary <- function(fit, terms, label = NULL) {
@@ -438,7 +471,9 @@ joint_summary <- function(fit, terms, label = NULL) {
   b <- drop(C %*% fit$coef)
   W <- drop(crossprod(b, solve(CV, b)))
   out$statistic <- W / h; out$p_reference <- pf(W / h, h, fit$G - 1L, lower.tail = FALSE)
-  out$valid <- TRUE; out$status <- "approximate_site_F_reference"; out
+  out$valid <- TRUE
+  out$status <- if (isTRUE(fit$clustered_by_site %||% TRUE)) "approximate_site_F_reference" else "cluster_F_reference"
+  out
 }
 
 `%||%` <- function(a, b) if (is.null(a)) b else a

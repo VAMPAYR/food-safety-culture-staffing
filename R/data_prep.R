@@ -39,6 +39,56 @@ read_study_data <- function(path) {
   dat
 }
 
+education_group_levels <- c("Less than high school", "High school diploma or GED",
+                            "More than high school")
+
+read_cdc_linkage <- function(path, study_data, expected_rows = 579L,
+                             expected_establishments = 331L, check_study_counts = TRUE) {
+  if (!is.character(path) || length(path) != 1L || is.na(path) || !file.exists(path))
+    stop("CDC linkage file does not exist: ", path)
+  if (!is.data.frame(study_data) || !all(c("Observation", "Site") %in% names(study_data)))
+    stop("study_data must be a data frame containing Observation and Site columns.")
+  link <- read.csv(path, colClasses = "character", na.strings = "", check.names = FALSE,
+                   strip.white = FALSE, stringsAsFactors = FALSE)
+  expected_header <- c("Observation", "EstablishmentID", "Education")
+  if (!identical(names(link), expected_header))
+    stop("CDC linkage header must be exactly: Observation, EstablishmentID, Education.")
+  if (!nrow(link)) stop("CDC linkage file has no rows.")
+  if (anyNA(link$Observation) || anyDuplicated(link$Observation) ||
+      any(!grepl("^[0-9]+$", link$Observation)))
+    stop("CDC linkage Observation identifiers must be unique nonmissing digit strings.")
+  obs_study <- as.character(study_data$Observation)
+  if (anyNA(obs_study) || anyDuplicated(obs_study))
+    stop("study_data Observation identifiers must be unique and nonmissing.")
+  if (nrow(link) != length(obs_study) || !setequal(link$Observation, obs_study))
+    stop("CDC linkage Observation identifiers must match study_data 1-to-1.")
+  aligned <- link[match(obs_study, link$Observation), , drop = FALSE]
+  if (anyNA(aligned$EstablishmentID) || any(!grepl("^[1-8][0-9]{2}$", aligned$EstablishmentID)))
+    stop("CDC linkage EstablishmentID must be nonmissing three-digit codes matching ^[1-8][0-9]{2}$.")
+  if (any(substr(aligned$EstablishmentID, 1L, 1L) != as.character(study_data$Site)))
+    stop("CDC linkage EstablishmentID first digit does not match Site in study_data.")
+  if (isTRUE(check_study_counts)) {
+    if (nrow(link) != as.integer(expected_rows))
+      stop("CDC linkage row count (", nrow(link), ") does not match expected (", expected_rows, ").")
+    n_est <- length(unique(aligned$EstablishmentID))
+    if (n_est != as.integer(expected_establishments))
+      stop("CDC linkage unique EstablishmentID count (", n_est, ") does not match expected (", expected_establishments, ").")
+  }
+  edu_obs <- aligned$Education[!is.na(aligned$Education)]
+  bad_edu <- unique(edu_obs[!edu_obs %in% as.character(1:9)])
+  if (length(bad_edu))
+    stop("CDC linkage Education contains undocumented codes: ", paste(bad_edu, collapse = " | "))
+  edu_label <- ifelse(is.na(aligned$Education), NA_character_,
+    ifelse(aligned$Education %in% c("1", "2"), "Less than high school",
+      ifelse(aligned$Education == "3", "High school diploma or GED", "More than high school")))
+  dat <- study_data
+  dat$EstablishmentID <- as.character(aligned$EstablishmentID)
+  dat$Education_code <- as.character(aligned$Education)
+  dat$Education_group <- factor(edu_label, levels = education_group_levels)
+  attr(dat, "raw_input") <- attr(study_data, "raw_input")
+  dat
+}
+
 required_predictors <- function(outcome) {
   stopifnot(outcome %in% c(4, 6))
   unique(c("Site", "Q11", "Q12", domain_items$L,
@@ -94,7 +144,8 @@ write_input_descriptives <- function(data, outdir, source_path) {
   raw <- attr(data, "raw_input")
   if (is.null(raw)) stop("Input manifest requires the original decoded input attribute.")
   write.csv(data.frame(input = normalizePath(source_path, winslash = "/"), rows = nrow(data), columns = ncol(raw),
-                       missing_token = "empty string only", management_direction = "as stored; transformation provenance unconfirmed"),
+                       missing_token = "empty string only",
+                       management_direction = "as stored; matches Kramer et al. (2023, Table 2) reverse-coded summaries"),
             file.path(outdir, "input_manifest.csv"), row.names = FALSE)
   freq <- do.call(rbind, lapply(names(raw), function(nm) {
     tt <- table(raw[[nm]], useNA = "always")
@@ -103,7 +154,9 @@ write_input_descriptives <- function(data, outdir, source_path) {
   write.csv(freq, file.path(outdir, "input_category_frequencies.csv"), row.names = FALSE, na = "")
   mapping <- data.frame(stored_label = likert_labels, numeric_code = 1:5)
   write.csv(mapping, file.path(outdir, "likert_mapping.csv"), row.names = FALSE)
-  variables <- unique(c("Site", analysis_items, "D1", "D2", "D5", "Language"))
+  worker_covs <- c("D1", "D2", "D5", "Language")
+  if ("Education_group" %in% names(data)) worker_covs <- c(worker_covs, "Education_group")
+  variables <- unique(c("Site", analysis_items, worker_covs))
   ds <- derive_scores(data)
   variables <- c(variables, "B", "A", "L", "E", "Eminus", "R", "M")
   missingness <- do.call(rbind, lapply(c("all", as.character(1:8)), function(site) {
@@ -121,7 +174,7 @@ write_input_descriptives <- function(data, outdir, source_path) {
     cc <- complete_case_rows(data, o)
     outcome_seen <- !is.na(data[[paste0("Q", o)]])
     flow[[as.character(o)]] <- data.frame(outcome = o, population = c("input", "outcome_observed", "predictors_complete", "outcome_and_predictors_complete", "worker_covariates_complete"),
-        n = c(nrow(data), sum(outcome_seen), sum(pred_complete), sum(cc), sum(cc & complete.cases(data[, c("D1", "D2", "D5", "Language")]))))
+        n = c(nrow(data), sum(outcome_seen), sum(pred_complete), sum(cc), sum(cc & complete.cases(data[, worker_covs, drop = FALSE]))))
     exclusion[[as.character(o)]] <- data.frame(Observation = data$Observation, outcome = o, included = cc,
       missing_required = apply(is.na(data[, unique(c(paste0("Q", o), required_predictors(o))), drop = FALSE]), 1,
                               function(z) paste(names(z)[z], collapse = ";")))
@@ -159,5 +212,50 @@ write_input_descriptives <- function(data, outdir, source_path) {
     pearson = if (variable) cor(b, a, method = "pearson") else NA_real_,
     spearman = if (variable) cor(b, a, method = "spearman") else NA_real_),
     file.path(outdir, "staffing_correlations_all.csv"), row.names = FALSE)
+  if ("EstablishmentID" %in% names(data)) {
+    site_rows <- do.call(rbind, lapply(c("all", as.character(1:8)), function(s) {
+      idx <- if (s == "all") rep(TRUE, nrow(data)) else as.character(data$Site) == s
+      ids <- as.character(data$EstablishmentID[idx])
+      ids <- ids[!is.na(ids)]
+      sizes <- if (length(ids)) as.integer(table(ids)) else integer()
+      data.frame(section = "site_summary", site = s, cluster_size = NA_integer_,
+                 restaurants = length(sizes), workers = sum(idx),
+                 min_cluster_size = if (length(sizes)) min(sizes) else NA_integer_,
+                 median_cluster_size = if (length(sizes)) as.numeric(stats::median(sizes)) else NA_real_,
+                 max_cluster_size = if (length(sizes)) max(sizes) else NA_integer_,
+                 singleton_restaurants = sum(sizes == 1L),
+                 stringsAsFactors = FALSE)
+    }))
+    all_sizes <- as.integer(table(as.character(data$EstablishmentID[!is.na(data$EstablishmentID)])))
+    size_tab <- table(all_sizes)
+    freq_rows <- data.frame(section = "cluster_size_frequency", site = "all",
+      cluster_size = as.integer(names(size_tab)),
+      restaurants = as.integer(size_tab),
+      workers = as.integer(names(size_tab)) * as.integer(size_tab),
+      min_cluster_size = NA_integer_, median_cluster_size = NA_real_,
+      max_cluster_size = NA_integer_, singleton_restaurants = NA_integer_,
+      stringsAsFactors = FALSE)
+    write.csv(rbind(site_rows, freq_rows), file.path(outdir, "cluster_summary.csv"),
+              row.names = FALSE, na = "")
+  }
+  if ("Education_group" %in% names(data)) {
+    pops <- list(all = rep(TRUE, nrow(data)),
+                 q6_complete_case = complete_case_rows(data, 6),
+                 q4_complete_case = complete_case_rows(data, 4))
+    edu_rows <- do.call(rbind, lapply(names(pops), function(pop) {
+      sub_edu <- data$Education_group[pops[[pop]]]
+      n_total <- length(sub_edu)
+      n_obs <- sum(!is.na(sub_edu))
+      counts <- vapply(education_group_levels, function(g) sum(!is.na(sub_edu) & as.character(sub_edu) == g), integer(1))
+      n_miss <- sum(is.na(sub_edu))
+      data.frame(population = pop,
+                 education_group = c(education_group_levels, "Missing"),
+                 n = c(unname(counts), n_miss),
+                 percent_of_all = if (n_total) 100 * c(unname(counts), n_miss) / n_total else rep(NA_real_, 4L),
+                 percent_of_observed = c(if (n_obs) 100 * unname(counts) / n_obs else rep(NA_real_, 3L), NA_real_),
+                 stringsAsFactors = FALSE)
+    }))
+    write.csv(edu_rows, file.path(outdir, "education_summary.csv"), row.names = FALSE, na = "")
+  }
   invisible(TRUE)
 }

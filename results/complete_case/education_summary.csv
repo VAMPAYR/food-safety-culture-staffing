@@ -1,0 +1,13 @@
+"population","education_group","n","percent_of_all","percent_of_observed"
+"all","Less than high school",73,12.6079447322971,13.394495412844
+"all","High school diploma or GED",188,32.4697754749568,34.4954128440367
+"all","More than high school",284,49.0500863557858,52.1100917431193
+"all","Missing",34,5.87219343696028,
+"q6_complete_case","Less than high school",64,11.873840445269,12.573673870334
+"q6_complete_case","High school diploma or GED",172,31.9109461966605,33.7917485265226
+"q6_complete_case","More than high school",273,50.6493506493507,53.6345776031434
+"q6_complete_case","Missing",30,5.56586270871985,
+"q4_complete_case","Less than high school",64,11.8299445471349,12.5490196078431
+"q4_complete_case","High school diploma or GED",173,31.9778188539741,33.921568627451
+"q4_complete_case","More than high school",273,50.4621072088725,53.5294117647059
+"q4_complete_case","Missing",31,5.73012939001848,

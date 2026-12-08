@@ -30,3 +30,8 @@ diagnostic_md5.csv
 source_fit_manifest.csv
 source_sha256.csv
 model_md5_*.csv
+*cdc_linkage*
+*from the CDC*
+*_restaurant_scores*
+*_restaurant_influence*
+participant_exclusions.csv

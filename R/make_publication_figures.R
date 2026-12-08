@@ -1,10 +1,26 @@
 # Publication figures from saved complete-case output; no models are fitted.
-# Run from the repository directory: Rscript R/make_publication_figures.R
+# Run from the repository directory:
+#   Rscript R/make_publication_figures.R [--input-dir PATH] [--output-dir PATH]
 args <- commandArgs(trailingOnly = FALSE)
 script <- sub("^--file=", "", args[grepl("^--file=", args)])
 root <- normalizePath(file.path(dirname(script), ".."), winslash = "/")
 input <- file.path(root, "results", "complete_case")
 output <- file.path(root, "figures")
+cli <- commandArgs(trailingOnly = TRUE)
+if (length(cli) > 0L) {
+  if (length(cli) %% 2L != 0L) stop("Arguments require --name value pairs: [--input-dir PATH] [--output-dir PATH]")
+  for (i in seq(1L, length(cli), by = 2L)) {
+    key <- cli[i]
+    val <- cli[i + 1L]
+    if (identical(key, "--input-dir")) {
+      input <- val
+    } else if (identical(key, "--output-dir")) {
+      output <- val
+    } else {
+      stop("Unknown argument: ", key)
+    }
+  }
+}
 dir.create(output, recursive = TRUE, showWarnings = FALSE)
 
 staff <- read.csv(file.path(input, "main_staffing_estimates.csv"), stringsAsFactors = FALSE)
@@ -13,6 +29,7 @@ staff <- staff[match(c("6B_c", "6A_c", "4B_c", "4A_c"), paste0(staff$outcome, st
 stopifnot(nrow(staff) == 4, all(staff$valid), identical(staff$n, c(539L,539L,541L,541L)),
           all(staff$exp_lower < staff$exp_estimate), all(staff$exp_upper > staff$exp_estimate),
           all(abs(exp(staff$estimate) - staff$exp_estimate) < 1e-12))
+stopifnot(min(staff$exp_lower) >= 0.6, max(staff$exp_upper) <= 2.5)
 staff$label <- rep(c("Busy-period coverage", "Absence coverage"), 2)
 write.csv(staff, file.path(output, "figure1_plot_data.csv"), row.names = FALSE)
 
@@ -102,6 +119,7 @@ writeLines(c(
   "Both figures use saved complete-case CSV output only. No model was refitted.",
   "Figure 1 retains exactly four valid B_c/A_c rows; Q6 uses n=539 and Q4 n=541.",
   "Exponentiated coefficients and interval order were checked to numerical tolerance.",
+  "All four 95% confidence intervals lie within the horizontal axis bounds (0.6 to 2.5).",
   "Figure 2 retains all 24 cells, with ordered categories 1 through 4 within six groups.",
   "Every group count equals the sum of its four counts; group denominators total 558.",
   "Every plotted percentage matches 100 times its count divided by its group denominator.",

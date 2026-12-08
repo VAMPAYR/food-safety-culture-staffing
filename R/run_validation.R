@@ -4,12 +4,14 @@
 run_validation <- function(script_dir, output_dir) {
   if (dir.exists(output_dir) || file.exists(output_dir)) stop("Use a new verification output directory; prior results are preserved.")
   if (!dir.create(output_dir, recursive = TRUE)) stop("Could not create verification directory.")
-  dependencies <- c("data_prep.R", "model_engine.R", "imputation.R", "test_data_prep.R", "test_synthetic.R", "test_imputation.R")
+  dependencies <- c("data_prep.R", "model_engine.R", "imputation.R", "test_data_prep.R", "test_synthetic.R", "test_imputation.R", "test_restaurant_clustering.R")
   for (file in dependencies) source(file.path(script_dir, file), local = environment())
   suites <- list(
     data_prep = function() run_data_prep_tests(file.path(script_dir, "data_prep.R"), output_dir),
     model_engine = function() run_synthetic_tests(file.path(script_dir, "model_engine.R"), output_dir),
-    imputation = function() run_imputation_tests())
+    imputation = function() run_imputation_tests(),
+    restaurant_clustering = function() run_restaurant_clustering_tests(
+      file.path(script_dir, "data_prep.R"), file.path(script_dir, "model_engine.R"), output_dir))
   all_results <- list(); suite_status <- list()
   for (name in names(suites)) {
     warnings <- character()
@@ -20,7 +22,8 @@ run_validation <- function(script_dir, output_dir) {
     if (failed) {
       rows <- data.frame(test = "suite_execution", passed = FALSE, detail = conditionMessage(value))
       # Tests that report their own individual failures write CSV before raising.
-      partial_file <- switch(name, data_prep = "data_prep_tests.csv", model_engine = "synthetic_tests.csv", "")
+      partial_file <- switch(name, data_prep = "data_prep_tests.csv", model_engine = "synthetic_tests.csv",
+                             restaurant_clustering = "restaurant_clustering_tests.csv", "")
       if (nzchar(partial_file) && file.exists(file.path(output_dir, partial_file))) {
         partial <- read.csv(file.path(output_dir, partial_file), stringsAsFactors = FALSE)
         rows <- rbind(partial[, c("test", "passed", "detail")], rows)
