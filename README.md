@@ -6,10 +6,11 @@ The publication manuscript and private research documents are maintained separat
 
 ## Contents
 
-- `R/`: input checks, score derivation, ordinal and binary models, clustered inference (restaurant and jurisdiction), missing-data sensitivity, diagnostics, respondent-role sensitivity (`R/run_role_sensitivity.R`), synthetic restaurant-clustering tests (`R/test_restaurant_clustering.R`), and real-data regression checks (`R/test_restaurant_regression.R`).
+- `R/`: input checks, score derivation, ordinal and binary models, clustered inference (restaurant and jurisdiction), missing-data sensitivity, diagnostics, respondent-role sensitivity (`R/run_role_sensitivity.R`), reviewer-requested sensitivity and reliability audits (`R/run_reviewer_sensitivities.R`), synthetic restaurant-clustering tests (`R/test_restaurant_clustering.R`), and real-data regression checks (`R/test_restaurant_regression.R`).
 - `results/complete_case/`: primary restaurant-clustered complete-case aggregate outputs across 317 observed restaurants (`n = 539` for Q6 and `n = 541` for Q4; worker-adjusted models with three-level CDC education span 290 restaurants with `n = 469` for Q6 and `n = 470` for Q4), alongside the retained eight-jurisdiction CV3 jackknife table (`cluster_jackknife_staffing.csv`).
 - `results/complete_case_jurisdiction/`: eight-jurisdiction sensitivity aggregate outputs generated from the public file alone (`main_staffing_estimates.csv`, `main_joint_reference_tests.csv`, `secondary_holm_reference.csv`, `sensitivity_staffing_estimates.csv`, `cluster_jackknife_staffing.csv`, `site_deletion_point_estimates.csv`, `site_deletion_ranges.csv`).
 - `results/role_sensitivity/`: aggregate post hoc management-exclusion sensitivity counts and staffing estimates (`n = 487` for Q6 and `n = 489` for Q4), storing primary restaurant-clustered outputs (`role_sensitivity_*.csv`, 293 restaurants) and eight-jurisdiction sensitivity outputs (`jurisdiction_role_sensitivity_*.csv`).
+- `results/reviewer_sensitivities/`: aggregate Employee Commitment internal consistency (`Q1-Q4` and `Q1-Q3`), restaurant cluster-size distribution (331 restaurants with 187 singletons overall, and 317 restaurants with 186 singletons in both complete-case samples), Q4 models omitting modified Employee Commitment (`n = 541` same-sample and `n = 543` available-case), hierarchical restaurant random-intercept cumulative-link mixed models (`ordinal::clmm`, `nAGQ = 10`, stability verified across `nAGQ = 5, 10, 20`), and software versions.
 - `results/imputation/mi_estimates.csv`: point estimates from both 50-chain imputation runs.
 - `results/extensions/`: aggregate summaries of eight-jurisdiction joint covariance, ordinal-model sensitivity, and enriched missing-data analyses.
 - `figures/`: publication figures and the aggregate rows used to draw them (`figure1_staffing.png` plots the primary restaurant-clustered 95% confidence intervals).
@@ -46,7 +47,7 @@ Jurisdiction-clustered sensitivity analyses run from `input/data.csv` alone usin
 
 ## Software and execution
 
-The analysis used Windows, R 4.5.1, MASS 7.3-65, and parallel 4.5.1. The ordinal-model extension also used `ordinal` 2025.12.29. Install `ordinal` before running the extension checks. Each run records its actual package versions. The data downloader uses Python 3's standard library. Appendix Figure A1 uses Python 3 and Matplotlib; the saved figure used Matplotlib 3.10.5. Provenance helpers use native Windows PowerShell, .NET, or `certutil` for SHA-256.
+The analysis used Windows, R 4.5.1, MASS 7.3-65, and parallel 4.5.1. The ordinal-model extension and the hierarchical `clmm` sensitivity in `R/run_reviewer_sensitivities.R` also require `ordinal` 2025.12.29. Install `ordinal` before running those checks. Each run records its actual package versions. The data downloader uses Python 3's standard library. Appendix Figure A1 uses Python 3 and Matplotlib; the saved figure used Matplotlib 3.10.5. Provenance helpers use native Windows PowerShell, .NET, or `certutil` for SHA-256.
 
 Run from the repository root. Put `Rscript` on PATH or replace it with the full path to your Rscript executable. All commands use fresh output directories and refuse to overwrite earlier runs.
 
@@ -76,7 +77,7 @@ Persistent drift requires extending all chains to 100 and then 200 iterations. E
 
 ### CDC-linked execution (restaurant-clustered primary analysis)
 
-After obtaining the CDC identifier and education codes and saving `input/cdc_linkage.csv` locally, run the regression verification against `outputs/local_cc_site`, the restaurant-clustered complete-case analysis, the restaurant-clustered role sensitivity, and figure regeneration in order:
+After obtaining the CDC identifier and education codes and saving `input/cdc_linkage.csv` locally, run the regression verification against `outputs/local_cc_site`, the restaurant-clustered complete-case analysis, the restaurant-clustered role sensitivity, the reviewer-requested sensitivities, and figure regeneration in order:
 
 ```powershell
 $env:LC_ALL = 'C'
@@ -84,6 +85,7 @@ $env:LANG = 'C'
 Rscript R/test_restaurant_regression.R --data input/data.csv --linkage input/cdc_linkage.csv --reference-run outputs/local_cc_site --output-dir verification/local_restaurant_regression
 Rscript R/run_analysis.R --stage cc --data input/data.csv --linkage input/cdc_linkage.csv --cluster EstablishmentID --run-name local_cc_restaurant
 Rscript R/run_role_sensitivity.R --run-name local_role_restaurant --data input/data.csv --linkage input/cdc_linkage.csv --cluster EstablishmentID
+Rscript R/run_reviewer_sensitivities.R --data input/data.csv --linkage input/cdc_linkage.csv --outdir outputs/local_reviewer_sensitivities
 Rscript R/make_publication_figures.R --input-dir outputs/local_cc_restaurant --output-dir outputs/local_figures
 ```
 

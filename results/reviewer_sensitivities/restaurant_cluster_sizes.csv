@@ -1,0 +1,5 @@
+"population","n_workers","n_restaurants","n_singletons","pct_singletons","median_cluster_size","mean_cluster_size","max_cluster_size"
+"full_sample",579,331,187,56.4954682779456,1,1.74924471299094,15
+"q6_complete_case",539,317,186,58.6750788643533,1,1.70031545741325,12
+"q4_complete_case",541,317,186,58.6750788643533,1,1.70662460567823,12
+"q4_omit_ec_available_case",543,318,186,58.4905660377358,1,1.70754716981132,12
